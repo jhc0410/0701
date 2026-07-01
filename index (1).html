@@ -1,0 +1,1617 @@
+<!DOCTYPE html>
+<!-- 주변 공중화장실을 지도와 목록으로 보여주는 실시간 찾기 앱 -->
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>화장실 실시간 찾기</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-storage-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  --bg:       #f4f7ff;
+  --card:     #ffffff;
+  --surface:  #eaf0ff;
+  --border:   #d1def7;
+  --blue:     #2563eb;
+  --blue-lt:  #dbeafe;
+  --green:    #16a34a;
+  --green-lt: #dcfce7;
+  --red:      #dc2626;
+  --red-lt:   #fee2e2;
+  --yellow:   #ca8a04;
+  --yellow-lt:#fef9c3;
+  --text:     #1e293b;
+  --muted:    #64748b;
+}
+body {
+  background: var(--bg); color: var(--text);
+  font-family: 'Apple SD Gothic Neo','Noto Sans KR',sans-serif;
+  min-height: 100vh; padding-bottom: 80px;
+}
+
+#top-bar-wrap { position: fixed; top: 0; left: 0; right: 0; height: 4px; background: var(--surface); z-index: 200; }
+
+/* ── 온보딩 오버레이 ── */
+#onboarding-overlay {
+  position: fixed; inset: 0; z-index: 500;
+  background: linear-gradient(160deg, #1e40af 0%, #2563eb 50%, #1d4ed8 100%);
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+}
+#onboarding-overlay.hide { display: none; }
+.onboarding-card {
+  background: #fff; border-radius: 20px; padding: 36px 28px; max-width: 380px; width: 100%;
+  text-align: center; box-shadow: 0 20px 60px rgba(0,0,0,.3);
+}
+.onboarding-icon { font-size: 2.6rem; margin-bottom: 8px; }
+.onboarding-card h2 { font-size: 1.3rem; font-weight: 900; margin-bottom: 10px; color: var(--text); }
+.onboarding-card p { font-size: .85rem; color: var(--muted); line-height: 1.6; margin-bottom: 20px; }
+#onboarding-nickname {
+  width: 100%; padding: 12px 16px; border-radius: 12px; border: 1.5px solid var(--border);
+  font-size: .95rem; margin-bottom: 10px; outline: none; text-align: center;
+}
+#onboarding-nickname:focus { border-color: var(--blue); }
+#onboarding-status { font-size: .78rem; color: var(--muted); min-height: 18px; margin-bottom: 10px; }
+#onboarding-start-btn {
+  width: 100%; padding: 13px; border: none; border-radius: 12px; background: var(--blue); color: #fff;
+  font-size: .92rem; font-weight: 800; cursor: pointer; margin-bottom: 8px; transition: background .15s;
+}
+#onboarding-start-btn:hover { background: #1d4ed8; }
+#onboarding-start-btn:disabled { opacity: .6; cursor: not-allowed; }
+#onboarding-skip-btn {
+  width: 100%; padding: 10px; border: none; background: transparent; color: var(--muted);
+  font-size: .78rem; cursor: pointer; text-decoration: underline;
+}
+#top-bar { height: 100%; width: 0%; background: linear-gradient(90deg, var(--blue), var(--green)); transition: width .5s ease; }
+
+.wrap { max-width: 780px; margin: 0 auto; padding: 0 20px; }
+
+/* ── HERO ── */
+.hero {
+  background: linear-gradient(160deg, #1e40af 0%, #2563eb 50%, #1d4ed8 100%);
+  color: #fff; padding: 52px 20px 44px; text-align: center;
+}
+.hero-badge {
+  display: inline-block; font-size: .72rem; font-weight: 700;
+  letter-spacing: .14em; text-transform: uppercase;
+  background: rgba(255,255,255,.18); border: 1px solid rgba(255,255,255,.3);
+  border-radius: 20px; padding: 4px 14px; margin-bottom: 16px;
+}
+.hero h1 {
+  font-size: clamp(1.8rem,5vw,2.6rem); font-weight: 900;
+  letter-spacing: -.03em; line-height: 1.15; margin-bottom: 10px;
+}
+.hero p { font-size: .9rem; opacity: .82; max-width: 500px; margin: 0 auto 24px; line-height: 1.6; }
+.hero-source { font-size: .72rem; opacity: .55; margin-top: -14px; margin-bottom: 20px; }
+
+.search-box { display: flex; gap: 8px; max-width: 540px; margin: 0 auto 14px; }
+.search-input-wrap {
+  flex: 1; display: flex; align-items: center;
+  background: rgba(255,255,255,.15); border: 1.5px solid rgba(255,255,255,.35);
+  border-radius: 50px; padding: 0 16px; transition: border-color .2s;
+}
+.search-input-wrap:focus-within {
+  border-color: rgba(255,255,255,.75); background: rgba(255,255,255,.22);
+}
+#addr-input {
+  flex: 1; border: none; background: transparent; outline: none;
+  color: #fff; font-size: .95rem; padding: 13px 0; min-width: 0;
+}
+#addr-input::placeholder { color: rgba(255,255,255,.6); }
+.btn-search {
+  padding: 13px 22px; border: none; border-radius: 50px;
+  background: #fff; color: var(--blue);
+  font-size: .9rem; font-weight: 800; cursor: pointer;
+  transition: all .2s; box-shadow: 0 4px 16px rgba(0,0,0,.15); white-space: nowrap;
+}
+.btn-search:hover  { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(0,0,0,.2); }
+.btn-search:active { transform: scale(.97); }
+.btn-search:disabled { opacity: .6; cursor: not-allowed; transform: none; }
+
+.btn-row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+.btn-gps {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 10px 20px; border: 1.5px solid rgba(255,255,255,.4); border-radius: 50px;
+  background: rgba(255,255,255,.12); color: #fff;
+  font-size: .85rem; font-weight: 700; cursor: pointer; transition: all .2s;
+}
+.btn-gps:hover { background: rgba(255,255,255,.22); }
+
+/* ── 팁 카드 ── */
+.tips-section { padding: 24px 20px 0; }
+.tips-grid { display: grid; grid-template-columns: repeat(3,1fr); gap: 12px; }
+.tip-card { background: var(--card); border: 1.5px solid var(--border); border-radius: 14px; padding: 16px; }
+.tip-icon  { font-size: 1.4rem; margin-bottom: 6px; }
+.tip-label { font-size: .72rem; font-weight: 700; color: var(--blue); margin-bottom: 3px; text-transform: uppercase; letter-spacing: .06em; }
+.tip-text  { font-size: .78rem; color: var(--muted); line-height: 1.5; }
+
+/* ── 상태 카드 ── */
+.status-section { padding: 20px 20px 0; }
+.status-card {
+  background: var(--card); border: 1.5px solid var(--border);
+  border-radius: 16px; padding: 16px 20px;
+  display: flex; align-items: center; gap: 12px;
+}
+.status-icon  { font-size: 1.6rem; flex-shrink: 0; display: flex; align-items: center; }
+.status-title { font-size: .88rem; font-weight: 700; margin-bottom: 3px; }
+.status-sub   { font-size: .76rem; color: var(--muted); }
+.status-card.loading { border-color: var(--blue); background: var(--blue-lt); }
+.status-card.success { border-color: rgba(22,163,74,.4); background: var(--green-lt); }
+.status-card.error   { border-color: rgba(220,38,38,.4); background: var(--red-lt); }
+
+/* ── 지도 ── */
+.map-section { padding: 16px 20px 0; }
+#map { width: 100%; height: 340px; border-radius: 16px; border: 1.5px solid var(--border); overflow: hidden; }
+
+/* ── 반경 조절 ── */
+.radius-section { padding: 12px 20px 0; }
+.radius-row { display: flex; align-items: center; gap: 12px; }
+.radius-label-txt { font-size: .82rem; font-weight: 600; color: var(--text); white-space: nowrap; }
+#radius-slider { flex: 1; accent-color: var(--blue); }
+.radius-val { font-size: .82rem; font-weight: 700; color: var(--blue); min-width: 44px; text-align: right; }
+
+/* ── 필터 ── */
+.filter-section { padding: 14px 20px 0; }
+.filter-label { font-size: .7rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+.filter-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.filter-chip {
+  padding: 5px 13px; border: 1.5px solid var(--border); border-radius: 99px;
+  background: var(--card); cursor: pointer; font-size: .8rem; font-weight: 600; color: var(--muted);
+  transition: all .15s;
+}
+.filter-chip:hover { border-color: var(--blue); color: var(--blue); }
+.filter-chip.on    { background: var(--blue-lt); border-color: var(--blue); color: var(--blue); }
+
+/* ── 결과 헤더 ── */
+.result-head  { padding: 18px 20px 0; }
+.result-title { font-size: 1rem; font-weight: 800; }
+.result-sub   { font-size: .76rem; color: var(--muted); margin-top: 3px; }
+
+/* ── 화장실 카드 ── */
+.toilet-list { padding: 12px 20px 0; display: flex; flex-direction: column; gap: 10px; }
+.toilet-card {
+  background: var(--card); border: 1.5px solid var(--border);
+  border-radius: 14px; overflow: hidden;
+  transition: border-color .2s, transform .15s; user-select: none;
+}
+.toilet-card:hover    { border-color: #93c5fd; transform: translateX(3px); }
+.toilet-card.selected { border-color: var(--blue); }
+
+.tc-body { padding: 14px 16px; cursor: pointer; }
+.tc-top  { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.tc-left { flex: 1; min-width: 0; }
+.tc-num  { font-size: .68rem; font-weight: 700; color: var(--muted); margin-bottom: 2px; }
+.tc-name { font-size: .9rem; font-weight: 700; line-height: 1.4; }
+.tc-addr { font-size: .72rem; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tc-dist { font-size: .82rem; font-weight: 800; color: var(--blue); white-space: nowrap; flex-shrink: 0; }
+.tc-tags { display: flex; gap: 5px; flex-wrap: wrap; }
+.tc-tag  { font-size: .66rem; padding: 2px 7px; border-radius: 5px; font-weight: 600; }
+.tc-tag.access  { background: var(--blue-lt);   color: var(--blue);  border: 1px solid rgba(37,99,235,.2); }
+.tc-tag.open    { background: var(--green-lt);  color: var(--green); border: 1px solid rgba(22,163,74,.2); }
+.tc-tag.fee     { background: #fff7ed; color: #ea580c; border: 1px solid rgba(234,88,12,.2); }
+.tc-tag.male    { background: #eff6ff; color: #1d4ed8; border: 1px solid rgba(29,78,216,.2); }
+.tc-tag.female  { background: #fdf2f8; color: #9d174d; border: 1px solid rgba(157,23,77,.2); }
+.tc-tag.paper   { background: var(--yellow-lt); color: var(--yellow); border: 1px solid rgba(202,138,4,.2); }
+.tc-tag.nopaper { background: #fef2f2; color: #b91c1c; border: 1px solid rgba(185,28,28,.2); }
+.tc-tag.default { background: var(--surface);   color: var(--muted); border: 1px solid var(--border); }
+.tc-tag.place   { background: #ede9fe; color: #6d28d9; border: 1px solid rgba(109,40,217,.2); }
+
+/* ── 후기 패널 ── */
+.tc-review-toggle {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 16px; background: var(--surface); border-top: 1px solid var(--border);
+  cursor: pointer; font-size: .78rem; font-weight: 600; color: var(--muted);
+  transition: background .15s;
+}
+.tc-review-toggle:hover { background: #dde8ff; color: var(--blue); }
+.tc-review-count { font-size: .72rem; }
+.tc-review-panel { display: none; padding: 12px 16px; border-top: 1px solid var(--border); background: #fafcff; }
+.tc-review-panel.open { display: block; }
+.review-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.review-item { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+.review-stars { font-size: .9rem; margin-bottom: 4px; }
+.review-text  { font-size: .8rem; color: var(--text); line-height: 1.5; }
+.review-date  { font-size: .68rem; color: var(--muted); margin-top: 4px; }
+.review-form  { display: flex; flex-direction: column; gap: 8px; }
+.star-select  { display: flex; gap: 4px; }
+.star-btn { font-size: 1.4rem; background: none; border: none; cursor: pointer; line-height: 1; padding: 0; filter: grayscale(1); transition: filter .15s, transform .1s; }
+.star-btn.on  { filter: none; }
+.star-btn:hover { transform: scale(1.2); }
+.review-input {
+  width: 100%; padding: 8px 12px; border: 1.5px solid var(--border); border-radius: 8px;
+  font-size: .82rem; font-family: inherit; resize: none; outline: none; transition: border-color .2s;
+}
+.review-input:focus { border-color: var(--blue); }
+.btn-review-submit {
+  align-self: flex-end; padding: 7px 18px;
+  background: var(--blue); color: #fff; border: none; border-radius: 8px;
+  font-size: .8rem; font-weight: 700; cursor: pointer; transition: opacity .15s;
+}
+.btn-review-submit:hover { opacity: .85; }
+.review-empty { font-size: .78rem; color: var(--muted); text-align: center; padding: 8px 0; }
+
+/* ── 휴지 리포트 (커뮤니티) ── */
+.paper-section {
+  background: var(--yellow-lt); border: 1.5px solid rgba(202,138,4,.25);
+  border-radius: 10px; padding: 10px 12px; margin-bottom: 12px;
+}
+.paper-status { font-size: .78rem; font-weight: 700; color: #92620a; margin-bottom: 8px; }
+.paper-report-row { display: flex; gap: 8px; }
+.btn-paper {
+  flex: 1; padding: 7px 8px; border-radius: 8px; border: 1.5px solid var(--border);
+  background: #fff; font-size: .78rem; font-weight: 700; cursor: pointer; transition: all .15s;
+}
+.btn-paper.yes:hover { background: var(--green-lt); border-color: var(--green); color: var(--green); }
+.btn-paper.no:hover  { background: var(--red-lt);   border-color: var(--red);   color: var(--red); }
+.paper-note { font-size: .68rem; color: var(--muted); margin-top: 6px; }
+
+/* ── 화장실 사진 (커뮤니티) ── */
+.photo-section {
+  background: var(--surface); border: 1.5px solid var(--border);
+  border-radius: 10px; padding: 10px 12px; margin-bottom: 12px;
+}
+.photo-gallery { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.photo-thumb {
+  width: 64px; height: 64px; object-fit: cover; border-radius: 8px;
+  border: 1.5px solid var(--border); cursor: pointer; transition: transform .15s;
+}
+.photo-thumb:hover { transform: scale(1.05); }
+.photo-empty { font-size: .76rem; color: var(--muted); }
+.btn-photo-add {
+  display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px;
+  border-radius: 20px; border: 1.5px solid var(--blue); background: #fff;
+  color: var(--blue); font-size: .78rem; font-weight: 700; cursor: pointer;
+}
+.btn-photo-add:hover { background: var(--blue-lt); }
+.photo-lightbox {
+  position: fixed; inset: 0; background: rgba(0,0,0,.85); z-index: 999;
+  display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 12px;
+  cursor: pointer;
+}
+.photo-lightbox img { max-width: 90vw; max-height: 80vh; border-radius: 10px; }
+.photo-lightbox-close { color: #fff; font-size: .9rem; font-weight: 700; }
+
+.paper-section.locked, .photo-section.locked {
+  background: var(--surface); border: 1.5px dashed var(--border);
+  color: var(--muted); font-size: .78rem; padding: 12px; text-align: center;
+}
+
+/* ── 길찾기 버튼 ── */
+.tc-nav-row {
+  display: flex; gap: 8px; padding: 8px 16px;
+  border-top: 1px solid var(--border); background: #f8faff;
+}
+.btn-nav {
+  flex: 1; display: flex; align-items: center; justify-content: center; gap: 5px;
+  padding: 7px 10px; border-radius: 8px; border: 1.5px solid var(--border);
+  font-size: .78rem; font-weight: 700; text-decoration: none; transition: all .15s;
+}
+.btn-nav.inpage { color: #fff; background: var(--blue); border-color: var(--blue); cursor: pointer; }
+.btn-nav.inpage:hover { background: #1d4ed8; }
+.btn-nav.inpage.active { background: var(--green); border-color: var(--green); }
+
+.route-info {
+  display: none; align-items: center; justify-content: space-between; gap: 10px;
+  margin: 10px 0 0; padding: 10px 14px; border-radius: 12px;
+  background: var(--blue-lt); border: 1.5px solid rgba(37,99,235,.3);
+  font-size: .8rem; font-weight: 700; color: var(--blue); flex-wrap: wrap;
+}
+.route-info.show { display: flex; }
+.route-info-btns { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.route-info-track {
+  border: 1.5px solid var(--blue); background: #fff; color: var(--blue); font-weight: 800;
+  cursor: pointer; font-size: .78rem; padding: 6px 12px; border-radius: 20px; transition: all .15s;
+}
+.route-info-track:hover { background: var(--blue); color: #fff; }
+.route-info-track.tracking { background: var(--green); border-color: var(--green); color: #fff; }
+.route-info-close {
+  border: none; background: transparent; color: var(--blue); font-weight: 800;
+  cursor: pointer; font-size: .9rem; padding: 2px 6px; border-radius: 6px;
+}
+.route-info-close:hover { background: rgba(37,99,235,.15); }
+
+/* ── 실시간 위치 펄스 마커 ── */
+.live-dot { position: relative; width: 20px; height: 20px; }
+.live-dot::before {
+  content: ''; position: absolute; inset: -10px; border-radius: 50%;
+  background: rgba(37,99,235,.35); animation: live-pulse 1.6s ease-out infinite;
+}
+.live-dot::after {
+  content: ''; position: absolute; inset: 0; border-radius: 50%;
+  background: #2563eb; border: 3px solid #fff; box-shadow: 0 2px 8px rgba(37,99,235,.6);
+}
+@keyframes live-pulse {
+  0%   { transform: scale(.4); opacity: .8; }
+  100% { transform: scale(1.8); opacity: 0; }
+}
+
+/* ── 더 보기 ── */
+.btn-more {
+  width: 100%; padding: 13px; margin-top: 8px;
+  background: var(--surface); border: 1.5px solid var(--border);
+  border-radius: 12px; color: var(--muted); font-size: .84rem; font-weight: 700;
+  cursor: pointer; transition: all .2s;
+}
+.btn-more:hover { background: var(--blue-lt); border-color: var(--blue); color: var(--blue); }
+
+/* ── 빈 상태 ── */
+.empty-state  { text-align: center; padding: 50px 20px; }
+.empty-icon   { font-size: 3rem; margin-bottom: 10px; }
+.empty-title  { font-size: .98rem; font-weight: 700; margin-bottom: 6px; }
+.empty-sub    { font-size: .82rem; color: var(--muted); }
+
+/* ── 유틸 ── */
+@keyframes spin { to { transform: rotate(360deg); } }
+.spinner {
+  display: inline-block; width: 18px; height: 18px;
+  border: 2.5px solid rgba(37,99,235,.3); border-top-color: var(--blue);
+  border-radius: 50%; animation: spin .8s linear infinite; flex-shrink: 0;
+}
+@keyframes fadeUp { from { opacity:0; transform:translateY(12px); } to { opacity:1; transform:translateY(0); } }
+.fade-item { animation: fadeUp .35s ease forwards; opacity: 0; }
+
+@media (max-width: 500px) {
+  .tips-grid { grid-template-columns: 1fr; }
+  .hero { padding: 38px 16px 36px; }
+  #map  { height: 260px; }
+  .search-box { flex-direction: column; }
+  .btn-search, .search-input-wrap { border-radius: 50px; }
+}
+</style>
+</head>
+<body>
+
+<!-- ── 온보딩 (닉네임 + 위치 권한) ── -->
+<div id="onboarding-overlay">
+  <div class="onboarding-card">
+    <div class="onboarding-icon">🚽</div>
+    <h2>화장실 실시간 찾기</h2>
+    <p>닉네임을 설정하고 위치 권한을 허용하면<br>바로 주변 화장실을 찾아드려요.</p>
+    <input type="text" id="onboarding-nickname" placeholder="닉네임 입력 (예: 방광지킴이)" maxlength="20">
+    <div id="onboarding-status"></div>
+    <button id="onboarding-start-btn" onclick="startOnboarding()">시작하기 (닉네임 저장 + 위치 권한 허용)</button>
+    <button id="onboarding-skip-btn" onclick="skipOnboarding()">닉네임만 저장하고 나중에 위치 찾기</button>
+  </div>
+</div>
+
+<div id="top-bar-wrap"><div id="top-bar"></div></div>
+
+<!-- ── HERO ── -->
+<div class="hero">
+  <div class="wrap">
+    <div class="hero-badge">Real-time Toilet Finder</div>
+    <h1>🚽 화장실 실시간 찾기</h1>
+    <p>주소를 입력하거나 GPS로 주변 화장실을 찾아보세요.</p>
+
+    <div class="search-box">
+      <div class="search-input-wrap">
+        <input id="addr-input" type="text"
+          placeholder="주소 입력 (예: 서울 종로구, 부산역, 홍대입구)"
+          autocomplete="off">
+      </div>
+      <button class="btn-search" id="btn-search" onclick="searchByAddress()">검색</button>
+    </div>
+
+    <div class="btn-row">
+      <button class="btn-gps" id="btn-gps" onclick="findByGPS()">
+        <span>📍</span><span>내 위치로 찾기 (GPS)</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ── 팁 카드 ── -->
+<div class="tips-section">
+  <div class="wrap">
+    <div class="tips-grid">
+      <div class="tip-card">
+        <div class="tip-icon">📡</div>
+        <div class="tip-label">실시간 데이터</div>
+        <div class="tip-text">OpenStreetMap 공개 데이터와<br>행정안전부 공중화장실 정부 데이터를<br>함께 조회합니다 (지하철·백화점 포함).</div>
+      </div>
+      <div class="tip-card">
+        <div class="tip-icon">🧻</div>
+        <div class="tip-label">상세 태그</div>
+        <div class="tip-text">휴지 비치 여부, 장애인 사용 가능,<br>24시간 여부를 태그로 표시합니다.</div>
+      </div>
+      <div class="tip-card">
+        <div class="tip-icon">💬</div>
+        <div class="tip-label">후기 남기기</div>
+        <div class="tip-text">별점과 한 줄 후기를 남기고<br>다른 사람의 후기를 확인합니다.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ── 상태 카드 ── -->
+<div class="status-section" id="status-section" style="display:none">
+  <div class="wrap">
+    <div class="status-card" id="status-card">
+      <div class="status-icon" id="status-icon"><span class="spinner"></span></div>
+      <div>
+        <div class="status-title" id="status-title">검색 중...</div>
+        <div class="status-sub"   id="status-sub">잠시만 기다려주세요.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ── 반경 조절 ── -->
+<div class="radius-section" id="radius-section" style="display:none">
+  <div class="wrap">
+    <div class="radius-row">
+      <span class="radius-label-txt">검색 반경</span>
+      <input type="range" id="radius-slider" min="300" max="5000" step="100" value="1500"
+             oninput="onRadiusChange(this.value)">
+      <span class="radius-val" id="radius-val">1.5km</span>
+    </div>
+  </div>
+</div>
+
+<!-- ── 경로 정보 ── -->
+<div class="wrap">
+  <div class="route-info" id="route-info">
+    <span id="route-info-text">경로 계산 중...</span>
+    <span class="route-info-btns">
+      <button class="route-info-track" id="route-track-btn" onclick="toggleLiveTracking()">▶ 실시간으로 따라가기</button>
+      <button class="route-info-close" onclick="clearRoute()">✕ 경로 지우기</button>
+    </span>
+  </div>
+</div>
+
+<!-- ── 지도 ── -->
+<div class="map-section" id="map-section" style="display:none">
+  <div class="wrap"><div id="map"></div></div>
+</div>
+
+<!-- ── 필터 ── -->
+<div class="filter-section" id="filter-section" style="display:none">
+  <div class="wrap">
+    <div class="filter-label">필터</div>
+    <div class="filter-row">
+      <button class="filter-chip on" data-filter="all"    onclick="setFilter('all',this)">전체</button>
+      <button class="filter-chip"    data-filter="paper"  onclick="setFilter('paper',this)">🧻 휴지 있음</button>
+      <button class="filter-chip"    data-filter="access" onclick="setFilter('access',this)">♿ 장애인 가능</button>
+      <button class="filter-chip"    data-filter="open"   onclick="setFilter('open',this)">⏰ 24시간</button>
+      <button class="filter-chip"    data-filter="free"   onclick="setFilter('free',this)">🆓 무료</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── 결과 헤더 ── -->
+<div class="result-head" id="result-head" style="display:none">
+  <div class="wrap">
+    <div class="result-title" id="result-title">주변 화장실</div>
+    <div class="result-sub"   id="result-sub"></div>
+  </div>
+</div>
+
+<!-- ── 화장실 목록 ── -->
+<div class="toilet-list" id="toilet-list"></div>
+
+<script>
+/* ══════════════════════════════
+   Firebase 설정 (휴지 리포트 + 사진 공유용)
+   ── 사용법 ──
+   1. https://console.firebase.google.com 에서 무료 프로젝트 생성
+   2. "Firestore Database" 만들기 (테스트 모드로 시작해도 됨)
+   3. "Storage" 만들기 (사진 업로드용, 최근엔 Blaze 요금제 연결 필요할 수 있음
+      — 무료 사용량 안에서는 과금 안 됨)
+   4. "Authentication" → 로그인 방법 → "익명" 사용 설정 (닉네임 기능용)
+   5. 프로젝트 설정 → 내 앱 → 웹 앱 추가 → 아래 firebaseConfig 값 복사해서 붙여넣기
+   6. Firestore 규칙(Rules): paperReports, toiletPhotos, users 컬렉션 read/write 허용
+      (예: match /{document=**} { allow read, write: if true; } — 테스트용)
+   7. Storage 규칙(Rules)도 비슷하게: match /{allPaths=**} { allow read, write: if true; }
+   설정하지 않으면 로그인·휴지 리포트·사진 기능만 자동으로 비활성화되고 나머지는 그대로 작동합니다.
+══════════════════════════════ */
+var firebaseConfig = {
+  apiKey: "AIzaSyBmzyAnnqVHt8LGGWzFG2s6eeUFT8HFWtI",
+  authDomain: "jhc0410-d8246.firebaseapp.com",
+  projectId: "jhc0410-d8246",
+  storageBucket: "jhc0410-d8246.firebasestorage.app",
+  messagingSenderId: "910475808614",
+  appId: "1:910475808614:web:7316dc36f464e9e77142a7"
+};
+var db = null, storageInst = null;
+try {
+  if (firebaseConfig.apiKey && firebaseConfig.projectId) {
+    firebase.initializeApp(firebaseConfig);
+    db = firebase.firestore();
+    // Storage(사진 기능)는 아직 설정 안 함 — Firebase 콘솔에서 Storage(Blaze 요금제) 켠 뒤
+    // 아래 줄의 주석(//)을 지우면 사진 기능이 활성화됩니다.
+    // storageInst = firebase.storage();
+    firebase.auth().signInAnonymously().catch(function (e) { console.warn('익명 로그인 실패:', e); });
+  }
+} catch (e) { console.warn('Firebase 초기화 실패:', e); db = null; storageInst = null; }
+
+/* ══════════════════════════════
+   닉네임 / 온보딩
+══════════════════════════════ */
+var NICKNAME_KEY = 'toilet-app-nickname';
+function getNickname() { return localStorage.getItem(NICKNAME_KEY) || ''; }
+
+window.addEventListener('DOMContentLoaded', function () {
+  var overlay = document.getElementById('onboarding-overlay');
+  var saved = getNickname();
+  if (saved) {
+    document.getElementById('onboarding-nickname').value = saved;
+    overlay.classList.add('hide'); // 이미 닉네임 설정된 사용자는 바로 앱 화면으로
+  }
+});
+
+function startOnboarding() {
+  var input = document.getElementById('onboarding-nickname');
+  var status = document.getElementById('onboarding-status');
+  var btn = document.getElementById('onboarding-start-btn');
+  var nickname = input.value.trim();
+
+  if (!nickname) { status.textContent = '닉네임을 입력해주세요.'; input.focus(); return; }
+  localStorage.setItem(NICKNAME_KEY, nickname);
+
+  if (db) {
+    var uid = (firebase.auth().currentUser && firebase.auth().currentUser.uid) || null;
+    if (uid) db.collection('users').doc(uid).set({ nickname: nickname }, { merge: true }).catch(function (e) { console.warn(e); });
+  }
+
+  btn.disabled = true;
+  status.textContent = '📍 위치 권한을 요청하는 중...';
+
+  if (!navigator.geolocation) {
+    status.textContent = '이 브라우저는 위치 서비스를 지원하지 않아요. 주소 검색을 이용해주세요.';
+    setTimeout(closeOnboarding, 1200);
+    return;
+  }
+
+  navigator.geolocation.getCurrentPosition(function (pos) {
+    myLat = pos.coords.latitude; myLon = pos.coords.longitude;
+    status.textContent = '✅ 위치 확인 완료! 주변 화장실을 찾을게요...';
+    setTimeout(function () { closeOnboarding(); findByGPS(); }, 500);
+  }, function (e) {
+    var msg = '위치 권한이 거부됐어요. 주소 검색으로 이용해주세요.';
+    if (e.code === 2) msg = 'GPS 신호를 찾지 못했어요. 주소 검색으로 이용해주세요.';
+    status.textContent = msg;
+    setTimeout(closeOnboarding, 1500);
+  }, { enableHighAccuracy: true, timeout: 12000 });
+}
+
+function skipOnboarding() {
+  var input = document.getElementById('onboarding-nickname');
+  var nickname = input.value.trim();
+  if (nickname) {
+    localStorage.setItem(NICKNAME_KEY, nickname);
+    if (db) {
+      var uid = (firebase.auth().currentUser && firebase.auth().currentUser.uid) || null;
+      if (uid) db.collection('users').doc(uid).set({ nickname: nickname }, { merge: true }).catch(function (e) { console.warn(e); });
+    }
+  }
+  closeOnboarding();
+}
+
+function closeOnboarding() {
+  var overlay = document.getElementById('onboarding-overlay');
+  if (overlay) overlay.classList.add('hide');
+}
+
+/* ══════════════════════════════
+   상태 변수
+══════════════════════════════ */
+var map = null, myMarker = null, toiletMarkers = [];
+var allToilets = [], myLat = null, myLon = null;
+var activeFilter = 'all', showCount = 10, searchRadius = 1500;
+var routeLayer = null, activeRouteId = null;
+var trackWatchId = null, liveMarker = null, trackTarget = null;
+
+/* ══════════════════════════════
+   진행 바 / 상태 카드
+══════════════════════════════ */
+function setProgress(pct) { document.getElementById('top-bar').style.width = pct + '%'; }
+function setStatus(type, iconHtml, title, sub) {
+  document.getElementById('status-card').className    = 'status-card ' + type;
+  document.getElementById('status-icon').innerHTML    = iconHtml;
+  document.getElementById('status-title').textContent = title;
+  document.getElementById('status-sub').textContent   = sub;
+  document.getElementById('status-section').style.display = '';
+}
+function show(id) { document.getElementById(id).style.display = ''; }
+
+/* ══════════════════════════════
+   file:// 환경 경고
+══════════════════════════════ */
+if (location.protocol === 'file:') {
+  window.addEventListener('DOMContentLoaded', function () {
+    setStatus('error', '⚠️',
+      'file:// 환경에서는 검색이 막힐 수 있어요',
+      '주소창이 file://로 시작하면 브라우저가 지도·주소 API 요청을 차단하는 경우가 많습니다. 아래 "로컬 서버로 실행하기" 방법을 확인해주세요.');
+  });
+}
+
+/* ══════════════════════════════
+   주소 검색 (Nominatim)
+══════════════════════════════ */
+async function searchByAddress() {
+  var addr = document.getElementById('addr-input').value.trim();
+  if (!addr) { document.getElementById('addr-input').focus(); return; }
+
+  var btn = document.getElementById('btn-search');
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>';
+  setStatus('loading', '<span class="spinner"></span>',
+    '주소 검색 중...', '"' + addr + '"의 위치를 찾고 있습니다.');
+  setProgress(25);
+
+  try {
+    var res  = await fetch(
+      'https://nominatim.openstreetmap.org/search?format=json&q='
+      + encodeURIComponent(addr) + '&limit=1&accept-language=ko',
+      { headers: { 'Accept-Language': 'ko' } }
+    );
+    var data = await res.json();
+    if (!data.length) throw new Error('"' + addr + '" 위치를 찾을 수 없습니다.');
+
+    myLat = parseFloat(data[0].lat);
+    myLon = parseFloat(data[0].lon);
+    var displayName = data[0].display_name.split(',').slice(0, 2).join(', ');
+
+    setStatus('loading', '<span class="spinner"></span>',
+      '화장실 데이터 조회 중...', displayName + ' 기준 검색 중.');
+    setProgress(55);
+    await doSearch(displayName);
+  } catch (e) {
+    console.error('searchByAddress error:', e);
+    var detail = e.message || '네트워크를 확인해주세요.';
+    if (e instanceof TypeError) {
+      detail = 'API 요청이 차단됐습니다. file://로 열었다면 로컬 서버로 실행해보세요. (' + e.message + ')';
+    }
+    setStatus('error', '❌', '검색 실패', detail);
+    setProgress(0);
+  } finally {
+    btn.disabled = false; btn.innerHTML = '검색';
+  }
+}
+
+/* ══════════════════════════════
+   GPS
+══════════════════════════════ */
+async function findByGPS() {
+  var btn = document.getElementById('btn-gps');
+  btn.style.opacity = '.6';
+  setStatus('loading', '<span class="spinner"></span>',
+    'GPS 위치 확인 중...', 'HTTPS 환경(Live Server 등)에서 사용하세요.');
+  setProgress(20);
+
+  try {
+    var pos = await new Promise(function (resolve, reject) {
+      if (!navigator.geolocation) {
+        reject(new Error('이 브라우저는 위치 서비스를 지원하지 않습니다.')); return;
+      }
+      navigator.geolocation.getCurrentPosition(resolve, reject,
+        { enableHighAccuracy: true, timeout: 12000 });
+    });
+    myLat = pos.coords.latitude; myLon = pos.coords.longitude;
+
+    setStatus('loading', '<span class="spinner"></span>',
+      '화장실 데이터 조회 중...', '내 위치 확인 완료.');
+    setProgress(55);
+    await doSearch('내 위치');
+  } catch (e) {
+    console.error('findByGPS error:', e);
+    var msg = e.message || '위치를 가져오지 못했습니다.';
+    if (e.code === 1) msg = '위치 권한 거부됨 — 주소 검색을 이용해주세요.';
+    if (e.code === 2) msg = 'GPS 신호 없음 — 주소 검색을 이용해주세요.';
+    if (e instanceof TypeError) msg = 'API 요청이 차단됐습니다. file://로 열었다면 로컬 서버로 실행해보세요. (' + e.message + ')';
+    setStatus('error', '❌', 'GPS 오류', msg);
+    setProgress(0);
+  } finally {
+    btn.style.opacity = '';
+  }
+}
+
+/* ══════════════════════════════
+   공통 검색 실행
+══════════════════════════════ */
+async function doSearch(label) {
+  try {
+    var toilets = await fetchToilets(myLat, myLon, searchRadius);
+    allToilets = toilets;
+    showCount = 10; activeFilter = 'all';
+    document.querySelectorAll('.filter-chip').forEach(function (c) {
+      c.classList.toggle('on', c.dataset.filter === 'all');
+    });
+
+    setProgress(85);
+    renderResults();
+
+    setStatus('success', '✅',
+      label + ' 주변 화장실 ' + toilets.length + '곳 발견',
+      '반경 ' + (searchRadius / 1000).toFixed(1) + 'km 이내 · 가까운 순.');
+    setProgress(100);
+    show('radius-section'); show('map-section'); show('filter-section'); show('result-head');
+
+    initMap(myLat, myLon, label);
+    if (map) { setTimeout(function () { map.invalidateSize(); }, 0); }
+
+    enrichWithGovData(label); // 백그라운드에서 정부 데이터도 찾아서 추가 (기다리지 않음)
+
+    setTimeout(function () { setProgress(0); }, 800);
+  } catch (e) {
+    console.error('doSearch error:', e);
+    var detail = e.message || '잠시 후 다시 시도해주세요.';
+    if (e instanceof TypeError) {
+      detail = '데이터 요청이 차단됐습니다. file://로 열었다면 로컬 서버로 실행해보세요. (' + e.message + ')';
+    }
+    setStatus('error', '❌', '데이터 조회 실패', detail);
+    setProgress(0);
+  }
+}
+
+document.getElementById('addr-input').addEventListener('keydown', function (e) {
+  if (e.key === 'Enter') { e.preventDefault(); searchByAddress(); }
+});
+
+/* ══════════════════════════════
+   Overpass API (미러 자동 fallback)
+══════════════════════════════ */
+var OVERPASS_MIRRORS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+];
+
+async function fetchToilets(lat, lon, radius) {
+  // amenity=toilets(독립 화장실) + toilets=yes(지하철역·백화점·상업시설 등에 딸린 화장실) 모두 조회
+  var query = '[out:json][timeout:25];('
+    + 'node["amenity"="toilets"](around:' + radius + ',' + lat + ',' + lon + ');'
+    + 'way["amenity"="toilets"](around:' + radius + ',' + lat + ',' + lon + ');'
+    + 'node["toilets"="yes"](around:' + radius + ',' + lat + ',' + lon + ');'
+    + 'way["toilets"="yes"](around:' + radius + ',' + lat + ',' + lon + ');'
+    + ');out center body;';
+  var body = 'data=' + encodeURIComponent(query);
+
+  var lastErr = null;
+  for (var i = 0; i < OVERPASS_MIRRORS.length; i++) {
+    try {
+      var res = await fetch(OVERPASS_MIRRORS[i], { method: 'POST', body: body });
+      if (!res.ok) {
+        lastErr = new Error(OVERPASS_MIRRORS[i].split('/')[2] + ' 응답 오류 (' + res.status + ')');
+        continue;
+      }
+      var data = await res.json();
+      if (data && data.elements) return processElements(data.elements, lat, lon);
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error('모든 서버에서 데이터를 불러오지 못했습니다.');
+}
+
+/* 태그를 보고 지하철/상업시설/공원 등 화장실 위치 유형을 추정 */
+function classifyPlace(t) {
+  var name = (t.name || t['name:ko'] || '');
+  if (t.railway || t.station === 'subway' || t.public_transport || /역|지하철/.test(name)) {
+    return { key: 'subway', label: '🚇 지하철·역' };
+  }
+  if (t.shop === 'department_store' || t.shop === 'mall' || /백화점|아울렛|쇼핑몰|쇼핑센터/.test(name)) {
+    return { key: 'mall', label: '🏬 백화점·상업시설' };
+  }
+  if (t.leisure === 'park' || /공원/.test(name)) {
+    return { key: 'park', label: '🌳 공원' };
+  }
+  if (t.amenity && t.amenity !== 'toilets') {
+    return { key: 'facility', label: '🏢 시설 부속' };
+  }
+  return { key: 'public', label: '🚻 공중화장실' };
+}
+
+function processElements(elements, lat, lon) {
+  return elements.map(function (el) {
+    var elLat = el.lat != null ? el.lat : (el.center ? el.center.lat : null);
+    var elLon = el.lon != null ? el.lon : (el.center ? el.center.lon : null);
+    if (!elLat || !elLon) return null;
+
+    var t = el.tags || {};
+    var paper = t['toilets:paper'] || t['paper'] || '';
+    var addr  = t['addr:full'] || t['addr:street']
+      ? ((t['addr:street'] || '') + ' ' + (t['addr:housenumber'] || '')).trim()
+      : '';
+    var place = classifyPlace(t);
+
+    return {
+      id:         el.id,
+      lat:        elLat, lon: elLon,
+      name:       t.name || t['name:ko'] || (place.key === 'public' ? '공중화장실' : place.label.replace(/^\S+\s/, '')),
+      accessible: t.wheelchair === 'yes' || t.wheelchair === 'designated',
+      open24h:    t.opening_hours === '24/7',
+      fee:        t.fee === 'yes',
+      male:       t.male !== 'no',
+      female:     t.female !== 'no',
+      paper:      paper === 'yes' || paper === 'provided' ? 'yes'
+                : paper === 'no' ? 'no' : '',
+      placeKey:   place.key,
+      placeLabel: place.label,
+      addr,
+      dist: haversine(lat, lon, elLat, elLon),
+    };
+  }).filter(Boolean).sort(function (a, b) { return a.dist - b.dist; });
+}
+
+/* ══════════════════════════════
+   정부 공중화장실 데이터 (좌표 없음 → 필요한 만큼만 실시간 지오코딩)
+   gov_toilets.json: [[이름, 주소], ...] 형태, HTML 파일과 같은 폴더에 있어야 함
+══════════════════════════════ */
+var govToiletsData = null, govToiletsLoading = null;
+
+function loadGovToilets() {
+  if (govToiletsData) return Promise.resolve(govToiletsData);
+  if (govToiletsLoading) return govToiletsLoading;
+  govToiletsLoading = fetch('./gov_toilets.json')
+    .then(function (res) { if (!res.ok) throw new Error('상태 ' + res.status); return res.json(); })
+    .then(function (data) { govToiletsData = data; return data; })
+    .catch(function (e) {
+      console.warn('정부 데이터(gov_toilets.json) 로드 실패 — HTML과 같은 폴더에 있는지, 로컬 서버로 열었는지 확인하세요:', e);
+      return null;
+    });
+  return govToiletsLoading;
+}
+
+function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+async function reverseGeocode(lat, lon) {
+  try {
+    var res = await fetch('https://nominatim.openstreetmap.org/reverse?format=json&lat=' + lat + '&lon=' + lon + '&zoom=16&accept-language=ko');
+    var data = await res.json();
+    var a = data.address || {};
+    return {
+      borough: a.borough || a.city_district || a.county || '',
+      suburb:  a.suburb || a.quarter || a.neighbourhood || ''
+    };
+  } catch (e) {
+    console.warn('역지오코딩 실패:', e);
+    return null;
+  }
+}
+
+function matchGovToilets(list, region, cap) {
+  if (!region || (!region.borough && !region.suburb)) return [];
+  var byBoth = [], byBorough = [];
+  for (var i = 0; i < list.length; i++) {
+    var addr = list[i][1];
+    var hasBorough = region.borough && addr.indexOf(region.borough) !== -1;
+    var hasSuburb  = region.suburb  && addr.indexOf(region.suburb)  !== -1;
+    if (hasBorough && hasSuburb) byBoth.push([list[i][0], addr, i]);
+    else if (hasBorough) byBorough.push([list[i][0], addr, i]);
+  }
+  var result = byBoth.concat(byBorough);
+  return result.slice(0, cap);
+}
+
+async function geocodeAddressCached(addr) {
+  var key = 'geocode:' + addr;
+  try {
+    var cached = localStorage.getItem(key);
+    if (cached) return JSON.parse(cached);
+  } catch (e) {}
+  try {
+    var res = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=kr&q=' + encodeURIComponent(addr));
+    var data = await res.json();
+    if (!data.length) { localStorage.setItem(key, 'null'); return null; }
+    var coord = { lat: parseFloat(data[0].lat), lon: parseFloat(data[0].lon) };
+    localStorage.setItem(key, JSON.stringify(coord));
+    return coord;
+  } catch (e) {
+    return null;
+  }
+}
+
+function addGovMarker(t) {
+  if (!map) return;
+  var icon = L.divIcon({
+    html: '<div style="width:26px;height:26px;background:#7c3aed;border:2.5px solid #fff;border-radius:50%;box-shadow:0 2px 8px rgba(124,58,237,.4);display:flex;align-items:center;justify-content:center;font-size:12px">🏛</div>',
+    iconSize: [26,26], iconAnchor: [13,13], className: ''
+  });
+  var m = L.marker([t.lat, t.lon], { icon: icon }).addTo(map)
+    .bindPopup('<b>' + escHtml(t.name) + '</b><br><span style="color:#64748b">' + distText(t.dist) + ' 거리 · 정부 데이터</span>');
+  toiletMarkers.push(m);
+}
+
+async function enrichWithGovData(label) {
+  var list = await loadGovToilets();
+  if (!list) return;
+
+  var region = await reverseGeocode(myLat, myLon);
+  var candidates = matchGovToilets(list, region, 45);
+  if (!candidates.length) return;
+
+  var added = 0;
+  for (var i = 0; i < candidates.length; i++) {
+    var name = candidates[i][0], addr = candidates[i][1], idx = candidates[i][2];
+    var coord = await geocodeAddressCached(addr);
+    if (coord) {
+      var dist = haversine(myLat, myLon, coord.lat, coord.lon);
+      if (dist <= searchRadius * 1.2) {
+        var dup = allToilets.some(function (t) { return haversine(t.lat, t.lon, coord.lat, coord.lon) < 25; });
+        if (!dup) {
+          var t = {
+            id: -(idx + 1), lat: coord.lat, lon: coord.lon,
+            name: name || '공중화장실', addr: addr, dist: dist,
+            accessible: false, open24h: false, fee: false, male: true, female: true, paper: '',
+            placeKey: 'gov', placeLabel: '🏛 정부 데이터'
+          };
+          allToilets.push(t);
+          addGovMarker(t);
+          added++;
+        }
+      }
+    }
+    setStatus('loading', '<span class="spinner"></span>', '정부 데이터에서 추가로 찾는 중...',
+      (i + 1) + ' / ' + candidates.length + ' 확인 · ' + added + '곳 추가됨');
+    await sleep(1100); // Nominatim 사용정책 준수 (초당 1회)
+  }
+
+  allToilets.sort(function (a, b) { return a.dist - b.dist; });
+  renderResults();
+  if (added > 0) {
+    setStatus('success', '✅', label + ' 주변 화장실 ' + allToilets.length + '곳',
+      '정부 공식 데이터에서 ' + added + '곳 추가됨 · 반경 ' + (searchRadius / 1000).toFixed(1) + 'km 이내.');
+  } else {
+    setStatus('success', '✅', label + ' 주변 화장실 ' + allToilets.length + '곳',
+      '정부 데이터에서는 추가로 찾지 못했어요 · 반경 ' + (searchRadius / 1000).toFixed(1) + 'km 이내.');
+  }
+}
+
+/* ══════════════════════════════
+   거리 계산
+══════════════════════════════ */
+function haversine(lat1, lon1, lat2, lon2) {
+  var R = 6371000, r = Math.PI / 180;
+  var dlat = (lat2 - lat1) * r, dlon = (lon2 - lon1) * r;
+  var a = Math.sin(dlat/2) * Math.sin(dlat/2)
+        + Math.cos(lat1*r) * Math.cos(lat2*r) * Math.sin(dlon/2) * Math.sin(dlon/2);
+  return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+function distText(m) { return m < 1000 ? m + 'm' : (m / 1000).toFixed(1) + 'km'; }
+
+/* ══════════════════════════════
+   지도 (Leaflet)
+══════════════════════════════ */
+function initMap(lat, lon, label) {
+  if (!map) {
+    map = L.map('map').setView([lat, lon], 16);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      maxZoom: 19
+    }).addTo(map);
+  } else {
+    map.setView([lat, lon], 16);
+    if (myMarker) map.removeLayer(myMarker);
+    toiletMarkers.forEach(function (m) { map.removeLayer(m); });
+    toiletMarkers = [];
+    clearRoute();
+  }
+
+  var myIcon = L.divIcon({
+    html: '<div style="width:22px;height:22px;background:#2563eb;border:3px solid #fff;border-radius:50%;box-shadow:0 2px 10px rgba(37,99,235,.6)"></div>',
+    iconSize: [22,22], iconAnchor: [11,11], className: ''
+  });
+  myMarker = L.marker([lat, lon], { icon: myIcon }).addTo(map)
+    .bindPopup('<b>📍 ' + escHtml(label) + '</b>');
+
+  getFiltered().slice(0, 30).forEach(function (t, i) {
+    var icon = L.divIcon({
+      html: '<div style="width:28px;height:28px;background:#dc2626;border:2.5px solid #fff;border-radius:50%;box-shadow:0 2px 8px rgba(220,38,38,.4);display:flex;align-items:center;justify-content:center;font-size:13px">🚽</div>',
+      iconSize: [28,28], iconAnchor: [14,14], className: ''
+    });
+    var idx = i;
+    var m = L.marker([t.lat, t.lon], { icon: icon }).addTo(map)
+      .bindPopup('<b>' + escHtml(t.name) + '</b><br><span style="color:#64748b">' + distText(t.dist) + ' 거리</span>');
+    m.on('click', function () { highlightCard(idx); });
+    toiletMarkers.push(m);
+  });
+
+  setTimeout(function () { map.invalidateSize(); }, 0);
+}
+
+/* ══════════════════════════════
+   인앱 길찾기 (OSRM + 직선거리 폴백)
+══════════════════════════════ */
+async function fetchRouteRaw(baseUrl, lat1, lon1, lat2, lon2) {
+  try {
+    var url = baseUrl + lon1 + ',' + lat1 + ';' + lon2 + ',' + lat2 + '?overview=full&geometry=geojson';
+    var res = await fetch(url);
+    if (!res.ok) return null;
+    var data = await res.json();
+    if (data.code !== 'Ok' || !data.routes || !data.routes.length) return null;
+    return data.routes[0];
+  } catch (e) {
+    console.warn('라우팅 서버 실패(' + baseUrl + '):', e);
+    return null;
+  }
+}
+
+// 1) 도보 전용 라우팅(사람이 걸을 수 있는 길만) → 2) 실패 시 차량 도로망(최후 수단) → 실패하면 null
+async function fetchWalkingRoute(lat1, lon1, lat2, lon2) {
+  var route = await fetchRouteRaw('https://routing.openstreetmap.de/routed-foot/route/v1/foot/', lat1, lon1, lat2, lon2);
+  if (route) return { route: route, isWalking: true };
+  route = await fetchRouteRaw('https://router.project-osrm.org/route/v1/driving/', lat1, lon1, lat2, lon2);
+  if (route) return { route: route, isWalking: false };
+  return null;
+}
+
+async function toggleRoute(id, lat, lon, name) {
+  if (activeRouteId === id) { clearRoute(); return; }
+  if (!myLat || !myLon || !map) return;
+
+  clearRoute(); // 기존 경로 제거
+  activeRouteId = id;
+  trackTarget = { lat: lat, lon: lon, name: name };
+  var btn = document.getElementById('route-btn-' + id);
+  if (btn) { btn.classList.add('active'); btn.textContent = '⏳ 경로 계산 중...'; }
+
+  var infoBox = document.getElementById('route-info');
+  var infoTxt = document.getElementById('route-info-text');
+  infoBox.classList.add('show');
+  infoTxt.textContent = name + '까지 도보 경로 계산 중...';
+
+  var result = await fetchWalkingRoute(myLat, myLon, lat, lon);
+
+  if (activeRouteId !== id) return; // 그 사이 다른 경로로 바뀌었으면 중단
+
+  var coords, distanceM, durationS, mode;
+
+  if (result && result.isWalking) {
+    coords    = result.route.geometry.coordinates.map(function (c) { return [c[1], c[0]]; });
+    distanceM = result.route.distance;
+    durationS = result.route.duration;
+    mode = 'walking';
+  } else if (result) {
+    coords    = result.route.geometry.coordinates.map(function (c) { return [c[1], c[0]]; });
+    distanceM = result.route.distance;
+    durationS = distanceM / 1.3; // 차량 도로 기준 경로라 도보 시간은 거리로 재추정
+    mode = 'driving';
+  } else {
+    coords    = [[myLat, myLon], [lat, lon]];
+    distanceM = haversine(myLat, myLon, lat, lon);
+    durationS = distanceM / 1.3;
+    mode = 'estimate';
+  }
+
+  var style = mode === 'walking'
+    ? { color: '#2563eb', weight: 5, opacity: 0.85 }
+    : { color: '#ea580c', weight: 4, opacity: 0.85, dashArray: '8,8' };
+  routeLayer = L.polyline(coords, style).addTo(map);
+  map.fitBounds(routeLayer.getBounds(), { padding: [40, 40] });
+
+  var mins = Math.max(1, Math.round(durationS / 60));
+  var dist = distanceM < 1000 ? Math.round(distanceM) + 'm' : (distanceM / 1000).toFixed(1) + 'km';
+
+  if (mode === 'walking') {
+    infoTxt.textContent = '🚶 ' + name + '까지 도보 약 ' + mins + '분 · ' + dist + ' (보행로 기준 경로)';
+  } else if (mode === 'driving') {
+    infoTxt.textContent = '⚠️ ' + name + ' · ' + dist + ' · 약 ' + mins + '분 (도보 경로 서버 응답 없어 차량 도로 기준으로 대신 표시)';
+  } else {
+    infoTxt.textContent = '📏 ' + name + ' 직선거리 ' + dist + ' · 도보 약 ' + mins + '분 (경로 데이터 없음, 추정치)';
+  }
+
+  if (btn) { btn.textContent = '✅ 경로 표시 중 (다시 누르면 해제)'; }
+
+  startLiveTracking(); // 경로가 그려지면 자동으로 실시간 위치 추적 시작
+}
+
+function clearRoute() {
+  stopLiveTracking();
+  if (routeLayer && map) { map.removeLayer(routeLayer); routeLayer = null; }
+  if (activeRouteId != null) {
+    var btn = document.getElementById('route-btn-' + activeRouteId);
+    if (btn) { btn.classList.remove('active'); btn.textContent = '📍 이 페이지에서 길찾기'; }
+  }
+  activeRouteId = null;
+  trackTarget = null;
+  var infoBox = document.getElementById('route-info');
+  if (infoBox) infoBox.classList.remove('show');
+}
+
+/* ══════════════════════════════
+   실시간 위치 추적 (걸으면서 따라가기)
+══════════════════════════════ */
+function toggleLiveTracking() {
+  if (trackWatchId != null) { stopLiveTracking(); return; }
+  startLiveTracking();
+}
+
+function startLiveTracking() {
+  if (!trackTarget || !map) return;
+  if (!navigator.geolocation) {
+    document.getElementById('route-info-text').textContent = '이 브라우저는 위치 추적을 지원하지 않습니다.';
+    return;
+  }
+
+  lastRerouteLatLon = null; lastRerouteAt = 0; rerouting = false;
+  var trackBtn = document.getElementById('route-track-btn');
+  if (trackBtn) { trackBtn.classList.add('tracking'); trackBtn.textContent = '⏸ 추적 중지'; }
+
+  trackWatchId = navigator.geolocation.watchPosition(onLivePosition, onLiveError, {
+    enableHighAccuracy: true, maximumAge: 2000, timeout: 15000
+  });
+}
+
+function stopLiveTracking() {
+  if (trackWatchId != null) { navigator.geolocation.clearWatch(trackWatchId); trackWatchId = null; }
+  if (liveMarker && map) { map.removeLayer(liveMarker); liveMarker = null; }
+  if (liveAccuracyCircle && map) { map.removeLayer(liveAccuracyCircle); liveAccuracyCircle = null; }
+  lastRerouteLatLon = null; lastRerouteAt = 0; rerouting = false; lastGoodAccuracy = Infinity;
+  var trackBtn = document.getElementById('route-track-btn');
+  if (trackBtn) { trackBtn.classList.remove('tracking'); trackBtn.textContent = '▶ 실시간으로 따라가기'; }
+}
+
+var lastRerouteLatLon = null, lastRerouteAt = 0, rerouting = false;
+var liveAccuracyCircle = null, lastGoodAccuracy = Infinity;
+
+function onLivePosition(pos) {
+  if (!trackTarget || !map) return;
+  var lat = pos.coords.latitude, lon = pos.coords.longitude;
+  var acc = pos.coords.accuracy || 9999; // 오차 반경(m). PC/노트북은 GPS 칩이 없어 보통 수백m~수km로 나옴
+
+  // 이미 위치가 잡혀있는데 이번 값의 오차가 훨씬 크면(신뢰도 낮음) 위치는 갱신하지 않고 정확도만 보여줌
+  var skipMove = liveMarker && acc > 1500 && acc > lastGoodAccuracy * 2;
+
+  var infoTxt = document.getElementById('route-info-text');
+  if (skipMove) {
+    if (infoTxt) infoTxt.textContent = '📡 위치 정확도가 낮아요 (오차 ±' + Math.round(acc) + 'm) · 더 정확한 신호를 기다리는 중...';
+    return;
+  }
+  lastGoodAccuracy = acc;
+
+  var liveIcon = L.divIcon({ html: '<div class="live-dot"></div>', iconSize: [20,20], iconAnchor: [10,10], className: '' });
+  if (!liveMarker) {
+    liveMarker = L.marker([lat, lon], { icon: liveIcon, zIndexOffset: 1000 }).addTo(map);
+  } else {
+    liveMarker.setLatLng([lat, lon]);
+  }
+
+  if (liveAccuracyCircle) map.removeLayer(liveAccuracyCircle);
+  liveAccuracyCircle = L.circle([lat, lon], { radius: acc, color: '#2563eb', weight: 1, fillColor: '#2563eb', fillOpacity: 0.08 }).addTo(map);
+
+  map.panTo([lat, lon], { animate: true, duration: 0.5 });
+
+  var distanceM = haversine(lat, lon, trackTarget.lat, trackTarget.lon);
+  var accNote = acc > 300 ? ' (오차 ±' + Math.round(acc) + 'm, PC는 GPS가 없어 부정확할 수 있어요)' : '';
+
+  if (distanceM < 15) {
+    if (infoTxt) infoTxt.textContent = '🎉 ' + trackTarget.name + '에 도착했습니다!';
+    stopLiveTracking();
+    return;
+  }
+
+  // 30m 이상 이동 + 마지막 재탐색 후 8초 이상 지났으면 현재 위치 기준으로 경로 다시 계산
+  var movedFar = !lastRerouteLatLon || haversine(lat, lon, lastRerouteLatLon[0], lastRerouteLatLon[1]) > 30;
+  var timeOk = (Date.now() - lastRerouteAt) > 8000;
+  if (movedFar && timeOk && !rerouting) {
+    rerouteFrom(lat, lon);
+  } else {
+    var mins = Math.max(1, Math.round(distanceM / 1.3 / 60));
+    var dist = distanceM < 1000 ? Math.round(distanceM) + 'm' : (distanceM / 1000).toFixed(1) + 'km';
+    if (infoTxt) infoTxt.textContent = '🧭 ' + trackTarget.name + '까지 남은 거리 ' + dist + ' · 약 ' + mins + '분' + accNote;
+  }
+}
+
+async function rerouteFrom(lat, lon) {
+  if (!trackTarget || !map) return;
+  rerouting = true;
+  lastRerouteLatLon = [lat, lon];
+  lastRerouteAt = Date.now();
+
+  var result = await fetchWalkingRoute(lat, lon, trackTarget.lat, trackTarget.lon);
+  rerouting = false;
+
+  if (!trackTarget || trackWatchId == null) return; // 그 사이 추적이 멈췄으면 무시
+
+  var infoTxt = document.getElementById('route-info-text');
+  var coords, distanceM, durationS, mode;
+
+  if (result && result.isWalking) {
+    coords    = result.route.geometry.coordinates.map(function (c) { return [c[1], c[0]]; });
+    distanceM = result.route.distance;
+    durationS = result.route.duration;
+    mode = 'walking';
+  } else if (result) {
+    coords    = result.route.geometry.coordinates.map(function (c) { return [c[1], c[0]]; });
+    distanceM = result.route.distance;
+    durationS = distanceM / 1.3;
+    mode = 'driving';
+  } else {
+    coords    = [[lat, lon], [trackTarget.lat, trackTarget.lon]];
+    distanceM = haversine(lat, lon, trackTarget.lat, trackTarget.lon);
+    durationS = distanceM / 1.3;
+    mode = 'estimate';
+  }
+
+  if (routeLayer && map) map.removeLayer(routeLayer);
+  var style = mode === 'walking'
+    ? { color: '#2563eb', weight: 5, opacity: 0.85 }
+    : { color: '#ea580c', weight: 4, opacity: 0.85, dashArray: '8,8' };
+  routeLayer = L.polyline(coords, style).addTo(map);
+
+  var mins = Math.max(1, Math.round(durationS / 60));
+  var dist = distanceM < 1000 ? Math.round(distanceM) + 'm' : (distanceM / 1000).toFixed(1) + 'km';
+  if (infoTxt) {
+    if (mode === 'walking') {
+      infoTxt.textContent = '🧭 ' + trackTarget.name + '까지 남은 거리 ' + dist + ' · 약 ' + mins + '분 (보행로 재탐색됨)';
+    } else if (mode === 'driving') {
+      infoTxt.textContent = '⚠️ ' + trackTarget.name + ' · ' + dist + ' · 약 ' + mins + '분 (도보 경로 서버 응답 없어 차량 도로 기준)';
+    } else {
+      infoTxt.textContent = '📏 ' + trackTarget.name + ' 직선거리 ' + dist + ' · 약 ' + mins + '분 (추정치)';
+    }
+  }
+}
+
+function onLiveError(e) {
+  console.error('실시간 위치 추적 오류:', e);
+  var msg = '위치를 가져오지 못했습니다.';
+  if (e.code === 1) msg = '위치 권한이 거부되어 추적을 멈췄습니다.';
+  if (e.code === 2) msg = 'GPS 신호가 약해 추적을 멈췄습니다.';
+  var infoTxt = document.getElementById('route-info-text');
+  if (infoTxt) infoTxt.textContent = msg;
+  stopLiveTracking();
+}
+
+/* ══════════════════════════════
+   필터 / 반경
+══════════════════════════════ */
+function getFiltered() {
+  if (activeFilter === 'paper')  return allToilets.filter(function (t) { return t.paper === 'yes'; });
+  if (activeFilter === 'access') return allToilets.filter(function (t) { return t.accessible; });
+  if (activeFilter === 'open')   return allToilets.filter(function (t) { return t.open24h; });
+  if (activeFilter === 'free')   return allToilets.filter(function (t) { return !t.fee; });
+  return allToilets;
+}
+function setFilter(f, el) {
+  activeFilter = f; showCount = 10;
+  document.querySelectorAll('.filter-chip').forEach(function (c) { c.classList.remove('on'); });
+  el.classList.add('on');
+  renderResults();
+  if (map && myLat) initMap(myLat, myLon, '검색 위치');
+}
+function onRadiusChange(val) {
+  searchRadius = parseInt(val);
+  document.getElementById('radius-val').textContent = (searchRadius / 1000).toFixed(1) + 'km';
+}
+
+/* ══════════════════════════════
+   후기 (localStorage)
+══════════════════════════════ */
+var REVIEW_KEY = 'toilet-reviews-v1';
+function getReviews(id) {
+  try { return JSON.parse(localStorage.getItem(REVIEW_KEY + id) || '[]'); } catch (e) { return []; }
+}
+function saveReview(id, star, text) {
+  var reviews = getReviews(id);
+  reviews.unshift({ star: star, text: text, date: new Date().toLocaleDateString('ko-KR'), author: getNickname() || '익명' });
+  localStorage.setItem(REVIEW_KEY + id, JSON.stringify(reviews.slice(0, 10)));
+}
+
+/* ══════════════════════════════
+   목록 렌더링
+══════════════════════════════ */
+function renderResults() {
+  var filtered    = getFiltered();
+  var filterLabel = { all:'전체', paper:'휴지 있음', access:'장애인 가능', open:'24시간', free:'무료' }[activeFilter];
+  document.getElementById('result-title').textContent = '주변 화장실 ' + filtered.length + '곳';
+  document.getElementById('result-sub').textContent   = '가까운 순서 · ' + filterLabel + ' 필터';
+
+  var listEl = document.getElementById('toilet-list');
+  if (!filtered.length) {
+    listEl.innerHTML = '<div class="wrap"><div class="empty-state">'
+      + '<div class="empty-icon">🔍</div>'
+      + '<div class="empty-title">해당 조건의 화장실이 없습니다.</div>'
+      + '<div class="empty-sub">필터를 변경하거나 검색 반경을 늘려보세요.</div>'
+      + '</div></div>';
+    return;
+  }
+
+  var shown     = filtered.slice(0, showCount);
+  var cardsHtml = shown.map(function (t, i) {
+    var reviews = getReviews(t.id);
+    var avgStar = reviews.length
+      ? (reviews.reduce(function (s, r) { return s + r.star; }, 0) / reviews.length).toFixed(1)
+      : '';
+
+    var tags = [];
+    if (t.placeKey && t.placeKey !== 'public') tags.push('<span class="tc-tag place">' + t.placeLabel + '</span>');
+    if (t.paper === 'yes')  tags.push('<span class="tc-tag paper">🧻 휴지 있음</span>');
+    if (t.paper === 'no')   tags.push('<span class="tc-tag nopaper">🚫 휴지 없음</span>');
+    if (t.accessible)       tags.push('<span class="tc-tag access">♿ 장애인</span>');
+    if (t.open24h)          tags.push('<span class="tc-tag open">⏰ 24시간</span>');
+    if (t.fee)              tags.push('<span class="tc-tag fee">💰 유료</span>');
+    if (t.male)             tags.push('<span class="tc-tag male">🚹 남</span>');
+    if (t.female)           tags.push('<span class="tc-tag female">🚺 여</span>');
+    if (!tags.length)       tags.push('<span class="tc-tag default">🚽 화장실</span>');
+
+    var reviewTxt = reviews.length
+      ? '후기 ' + reviews.length + '개' + (avgStar ? ' · ⭐' + avgStar : '')
+      : '후기 없음';
+
+    return '<div class="toilet-card fade-item" id="tc-' + t.id + '" style="animation-delay:' + (i*35) + 'ms">'
+      + '<div class="tc-body" onclick="selectToilet(' + i + ')">'
+      + '<div class="tc-top">'
+      + '<div class="tc-left">'
+      + '<div class="tc-num">' + String(i+1).padStart(2,'0') + '</div>'
+      + '<div class="tc-name">' + escHtml(t.name) + '</div>'
+      + (t.addr ? '<div class="tc-addr">' + escHtml(t.addr) + '</div>' : '')
+      + '</div>'
+      + '<div class="tc-dist">' + distText(t.dist) + '</div>'
+      + '</div>'
+      + '<div class="tc-tags">' + tags.join('') + '</div>'
+      + '</div>'
+      + '<div class="tc-nav-row">'
+      + '<button class="btn-nav inpage' + (activeRouteId === t.id ? ' active' : '') + '" id="route-btn-' + t.id + '" onclick="event.stopPropagation();toggleRoute(' + t.id + ',' + t.lat + ',' + t.lon + ',\'' + escHtml(t.name).replace(/'/g,"\\'") + '\')">' + (activeRouteId === t.id ? '✅ 경로 표시 중 (다시 누르면 해제)' : '📍 이 페이지에서 길찾기') + '</button>'
+      + '</div>'
+      + '<div class="tc-review-toggle" onclick="toggleReview(' + t.id + ',' + i + ')">'
+      + '<span>💬 후기</span><span class="tc-review-count">' + reviewTxt + '</span>'
+      + '</div>'
+      + '<div class="tc-review-panel" id="rp-' + t.id + '">'
+      + buildReviewPanel(t)
+      + '</div>'
+      + '</div>';
+  }).join('');
+
+  var moreBtn = filtered.length > showCount
+    ? '<button class="btn-more" onclick="loadMore()">더 보기 (' + (filtered.length - showCount) + '곳 더)</button>'
+    : '';
+
+  listEl.innerHTML = '<div class="wrap">' + cardsHtml + moreBtn + '</div>';
+}
+
+function buildReviewPanel(t) {
+  var id = t.id;
+  var reviews  = getReviews(id);
+  var listHtml = reviews.length
+    ? reviews.map(function (r) {
+        return '<div class="review-item">'
+          + '<div class="review-stars">' + '⭐'.repeat(r.star) + '☆'.repeat(5 - r.star) + '</div>'
+          + '<div class="review-text">'  + escHtml(r.text) + '</div>'
+          + '<div class="review-date">'  + (r.author ? escHtml(r.author) + ' · ' : '') + r.date + '</div>'
+          + '</div>';
+      }).join('')
+    : '<div class="review-empty">아직 후기가 없습니다. 첫 번째 후기를 남겨보세요.</div>';
+
+  var paperSection = db
+    ? '<div class="paper-section">'
+      + '<div class="paper-status" id="paper-status-' + id + '">커뮤니티 휴지 리포트 불러오는 중...</div>'
+      + '<div class="paper-report-row">'
+      + '<button class="btn-paper yes" onclick="reportPaper(' + id + ',\'yes\',' + t.lat + ',' + t.lon + ',\'' + escHtml(t.name).replace(/'/g,"\\'") + '\')">🧻 휴지 있었어요</button>'
+      + '<button class="btn-paper no" onclick="reportPaper(' + id + ',\'no\',' + t.lat + ',' + t.lon + ',\'' + escHtml(t.name).replace(/'/g,"\\'") + '\')">🚫 휴지 없었어요</button>'
+      + '</div>'
+      + '<div class="paper-note">현장(150m 이내)에서만 리포트할 수 있어요.</div>'
+      + '</div>'
+    : '<div class="paper-section locked">🔒 휴지 리포트 기능은 Firebase 설정 후 사용할 수 있어요 (파일 상단 firebaseConfig 입력).</div>';
+
+  var photoSection = storageInst
+    ? '<div class="photo-section">'
+      + '<div class="photo-gallery" id="photo-gallery-' + id + '">사진 불러오는 중...</div>'
+      + '<label class="btn-photo-add">'
+      + '📷 사진 추가'
+      + '<input type="file" accept="image/*" capture="environment" style="display:none"'
+      + ' onchange="uploadToiletPhoto(' + id + ',' + t.lat + ',' + t.lon + ',this)">'
+      + '</label>'
+      + '<div class="paper-note">현장(150m 이내)에서 찍은 사진만 올릴 수 있어요.</div>'
+      + '</div>'
+    : '<div class="photo-section locked">🔒 사진 기능은 Firebase Storage 설정 후 사용할 수 있어요.</div>';
+
+  return paperSection
+    + photoSection
+    + '<div class="review-list">' + listHtml + '</div>'
+    + '<div class="review-form" id="rf-' + id + '">'
+    + '<div class="star-select" id="ss-' + id + '">'
+    + [1,2,3,4,5].map(function (n) {
+        return '<button class="star-btn" data-star="' + n
+          + '" onclick="setStar(' + id + ',' + n + ')">⭐</button>';
+      }).join('')
+    + '</div>'
+    + '<textarea class="review-input" id="ri-' + id
+    + '" rows="2" placeholder="한 줄 후기를 남겨보세요 (최대 100자)" maxlength="100"></textarea>'
+    + '<button class="btn-review-submit" onclick="submitReview(' + id + ')">후기 등록</button>'
+    + '</div>';
+}
+
+var starRatings = {};
+function setStar(id, n) {
+  starRatings[id] = n;
+  document.querySelectorAll('#ss-' + id + ' .star-btn').forEach(function (b) {
+    b.classList.toggle('on', parseInt(b.dataset.star) <= n);
+  });
+}
+function submitReview(id) {
+  var star = starRatings[id] || 0;
+  var ta   = document.getElementById('ri-' + id);
+  var text = ta ? ta.value.trim() : '';
+  if (!star) { alert('별점을 선택해주세요.'); return; }
+  if (!text) { alert('후기 내용을 입력해주세요.'); return; }
+  saveReview(id, star, text);
+  delete starRatings[id];
+  var panel = document.getElementById('rp-' + id);
+  if (panel) {
+    var t = allToilets.find(function (x) { return x.id === id; });
+    if (t) panel.innerHTML = buildReviewPanel(t);
+  }
+  renderResults();
+}
+var paperUnsubscribers = {};
+
+function toggleReview(id) {
+  var panel = document.getElementById('rp-' + id);
+  if (!panel) return;
+  var wasOpen = panel.classList.contains('open');
+  document.querySelectorAll('.tc-review-panel').forEach(function (p) { p.classList.remove('open'); });
+
+  // 다른 패널의 실시간 구독은 정리 (열려있는 패널만 실시간으로 유지)
+  Object.keys(paperUnsubscribers).forEach(function (key) {
+    if (String(key) !== String(id)) { paperUnsubscribers[key](); delete paperUnsubscribers[key]; }
+  });
+
+  if (!wasOpen) {
+    panel.classList.add('open');
+    loadPaperStatus(id);
+    loadPhotoGallery(id);
+  } else if (paperUnsubscribers[id]) {
+    paperUnsubscribers[id](); delete paperUnsubscribers[id];
+  }
+}
+
+/* ══════════════════════════════
+   휴지 리포트 (Firebase 실시간 공유 데이터)
+══════════════════════════════ */
+function timeAgo(date) {
+  if (!date) return '';
+  var sec = Math.floor((Date.now() - date.getTime()) / 1000);
+  if (sec < 60)    return '방금 전';
+  if (sec < 3600)  return Math.floor(sec / 60) + '분 전';
+  if (sec < 86400) return Math.floor(sec / 3600) + '시간 전';
+  return Math.floor(sec / 86400) + '일 전';
+}
+
+function loadPaperStatus(id) {
+  var el = document.getElementById('paper-status-' + id);
+  if (!el || !db) return;
+  if (paperUnsubscribers[id]) return; // 이미 실시간 구독 중
+
+  try {
+    paperUnsubscribers[id] = db.collection('paperReports').doc(String(id)).onSnapshot(function (snap) {
+      var el2 = document.getElementById('paper-status-' + id);
+      if (!el2) return;
+      if (!snap.exists) { el2.textContent = '🔴 실시간 · 아직 커뮤니티 리포트가 없어요. 첫 리포트를 남겨보세요.'; return; }
+      var d = snap.data();
+      var ago  = d.lastAt ? timeAgo(d.lastAt.toDate()) : '';
+      var icon = d.lastValue === 'yes' ? '🧻 있음' : '🚫 없음';
+      el2.textContent = '🔴 실시간 · 최근 리포트: ' + icon + (d.lastBy ? ' (' + d.lastBy + ')' : '') + (ago ? ' · ' + ago : '') + ' · 👍' + (d.yes || 0) + ' 👎' + (d.no || 0);
+    }, function (err) {
+      console.error('휴지 상태 실시간 구독 실패:', err);
+      if (el) el.textContent = '리포트를 불러오지 못했습니다.';
+    });
+  } catch (e) {
+    console.error('휴지 상태 구독 실패:', e);
+    el.textContent = '리포트를 불러오지 못했습니다.';
+  }
+}
+
+function reportPaper(id, value, lat, lon, name) {
+  if (!db) { alert('휴지 리포트 기능은 Firebase 설정 후 사용할 수 있어요.'); return; }
+  if (!navigator.geolocation) { alert('이 브라우저는 위치 확인을 지원하지 않아 리포트할 수 없어요.'); return; }
+
+  navigator.geolocation.getCurrentPosition(function (pos) {
+    var d = haversine(pos.coords.latitude, pos.coords.longitude, lat, lon);
+    if (d > 150) {
+      alert('현장(150m 이내)에서만 리포트할 수 있어요. 현재 거리: ' + Math.round(d) + 'm');
+      return;
+    }
+    var ref = db.collection('paperReports').doc(String(id));
+    db.runTransaction(function (tx) {
+      return tx.get(ref).then(function (snap) {
+        var yes = snap.exists ? (snap.data().yes || 0) : 0;
+        var no  = snap.exists ? (snap.data().no  || 0) : 0;
+        if (value === 'yes') yes++; else no++;
+        tx.set(ref, {
+          yes: yes, no: no, lastValue: value, name: name || '', lastBy: getNickname() || '익명',
+          lastAt: firebase.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
+      });
+    }).then(function () {
+      alert('리포트가 등록되었습니다. 감사합니다!');
+      loadPaperStatus(id);
+    }).catch(function (e) {
+      console.error('리포트 등록 실패:', e);
+      alert('리포트 등록에 실패했습니다. (' + (e.message || '') + ')');
+    });
+  }, function () {
+    alert('위치를 확인할 수 없어 리포트할 수 없어요.');
+  }, { enableHighAccuracy: true, timeout: 10000 });
+}
+
+/* ══════════════════════════════
+   화장실 사진 (Firebase Storage 공유)
+══════════════════════════════ */
+async function loadPhotoGallery(id) {
+  var el = document.getElementById('photo-gallery-' + id);
+  if (!el || !db || !storageInst) return;
+  try {
+    var snap = await db.collection('toiletPhotos').doc(String(id)).get();
+    var photos = snap.exists ? (snap.data().photos || []) : [];
+    if (!photos.length) { el.innerHTML = '<div class="photo-empty">아직 등록된 사진이 없어요. 첫 사진을 올려보세요.</div>'; return; }
+    el.innerHTML = photos.map(function (p) {
+      return '<img class="photo-thumb" src="' + p.url + '" title="' + escHtml(p.by || '') + '" onclick="openPhotoLightbox(\'' + p.url + '\')">';
+    }).join('');
+  } catch (e) {
+    console.error('사진 조회 실패:', e);
+    el.innerHTML = '<div class="photo-empty">사진을 불러오지 못했습니다.</div>';
+  }
+}
+
+function uploadToiletPhoto(id, lat, lon, inputEl) {
+  if (!db || !storageInst) { alert('사진 기능은 Firebase Storage 설정 후 사용할 수 있어요.'); return; }
+  var file = inputEl.files && inputEl.files[0];
+  if (!file) return;
+  if (!navigator.geolocation) { alert('이 브라우저는 위치 확인을 지원하지 않아 사진을 올릴 수 없어요.'); inputEl.value = ''; return; }
+
+  navigator.geolocation.getCurrentPosition(function (pos) {
+    var d = haversine(pos.coords.latitude, pos.coords.longitude, lat, lon);
+    if (d > 150) {
+      alert('현장(150m 이내)에서만 사진을 올릴 수 있어요. 현재 거리: ' + Math.round(d) + 'm');
+      inputEl.value = '';
+      return;
+    }
+    var path = 'toilets/' + id + '/' + Date.now() + '_' + file.name;
+    var storageRef = storageInst.ref().child(path);
+    storageRef.put(file)
+      .then(function (snap) { return snap.ref.getDownloadURL(); })
+      .then(function (url) {
+        return db.collection('toiletPhotos').doc(String(id)).set({
+          photos: firebase.firestore.FieldValue.arrayUnion({ url: url, at: Date.now(), by: getNickname() || '익명' })
+        }, { merge: true });
+      })
+      .then(function () {
+        alert('사진이 등록되었습니다. 감사합니다!');
+        inputEl.value = '';
+        loadPhotoGallery(id);
+      })
+      .catch(function (e) {
+        console.error('사진 업로드 실패:', e);
+        alert('사진 업로드에 실패했습니다. (' + (e.message || '') + ')');
+        inputEl.value = '';
+      });
+  }, function () {
+    alert('위치를 확인할 수 없어 사진을 올릴 수 없어요.');
+    inputEl.value = '';
+  }, { enableHighAccuracy: true, timeout: 10000 });
+}
+
+function openPhotoLightbox(url) {
+  var overlay = document.createElement('div');
+  overlay.className = 'photo-lightbox';
+  overlay.onclick = function () { overlay.remove(); };
+  overlay.innerHTML = '<img src="' + url + '"><div class="photo-lightbox-close">✕ 닫기</div>';
+  document.body.appendChild(overlay);
+}
+
+function escHtml(s) {
+  if (s == null) return '';
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function loadMore() { showCount += 10; renderResults(); }
+
+function selectToilet(i) {
+  var t = getFiltered()[i];
+  if (!t || !map) return;
+  document.querySelectorAll('.toilet-card').forEach(function (c, idx) {
+    c.classList.toggle('selected', idx === i);
+  });
+  map.flyTo([t.lat, t.lon], 17, { duration: 0.7 });
+  if (toiletMarkers[i]) toiletMarkers[i].openPopup();
+}
+function highlightCard(i) {
+  var cards = document.querySelectorAll('.toilet-card');
+  cards.forEach(function (c, idx) { c.classList.toggle('selected', idx === i); });
+  if (cards[i]) cards[i].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+</script>
+</body>
+</html>
